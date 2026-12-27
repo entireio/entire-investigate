@@ -143,7 +143,7 @@ func RunInvestigateConfigPicker(
 		return nil, errors.New(
 			"no launchable agents with hooks installed; " +
 				"run `entire configure --agent <name>` for one of: " +
-				"claude-code, codex, gemini-cli",
+				"claude-code, codex, gemini-cli, devin",
 		)
 	}
 

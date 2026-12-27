@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/entireio/cli/cmd/entire/cli/session"
 
 	"github.com/entireio/entire-investigate/internal/config"
+	"github.com/entireio/entire-investigate/internal/devin"
 )
 
 // Deps collects the runtime-injectable hooks NewCommand needs from the
@@ -38,7 +40,7 @@ type Deps struct {
 	NewSilentError func(err error) error
 
 	// SpawnerFor maps an agent name → Spawner (claude-code, codex,
-	// gemini-cli). Returns nil for non-launchable agents.
+	// gemini-cli, devin). Returns nil for non-launchable agents.
 	SpawnerFor func(agentName string) spawn.Spawner
 
 	// LaunchFix delegates to agentlaunch.LaunchFixAgent in production.
@@ -72,6 +74,7 @@ type runFlags struct {
 	edit               bool
 	findings           bool
 	allowUntrustedSeed bool
+	devinMode          string
 }
 
 // NewCommand returns the `entire investigate` cobra command wired with the
@@ -107,6 +110,11 @@ Flags:
                           investigation (otherwise refused: the seed is
                           attacker-influenced GitHub content and agents run
                           with permission/sandbox bypass)
+  --devin-permission-mode <mode>
+                          what Devin may do without asking: normal,
+                          accept-edits, smart or dangerous (everything).
+                          Without it Devin uses the mode in its own config,
+                          and by default can't write findings
 
 Subcommands:
   fix [run-id]            launch a coding agent with the run's findings as
@@ -137,6 +145,8 @@ Subcommands:
 	cmd.Flags().BoolVar(&flags.findings, "findings", false, "browse local investigation manifests")
 	cmd.Flags().BoolVar(&flags.allowUntrustedSeed, "allow-untrusted-seed", false,
 		"required to seed a non-interactive --issue-link run with attacker-influenced GitHub content")
+	cmd.Flags().StringVar(&flags.devinMode, "devin-permission-mode", "",
+		"what Devin may do without asking: "+strings.Join(devin.PermissionModes, ", ")+" (default: Devin's own config)")
 
 	cmd.AddCommand(newFixSubcommand(deps))
 	cmd.AddCommand(newShowSubcommand(deps))
@@ -164,6 +174,10 @@ func validateFlags(args []string, f runFlags) error {
 
 	if contSet && inputCount > 0 {
 		return errors.New("--continue is mutually exclusive with [seed-doc]/--issue-link")
+	}
+
+	if f.devinMode != "" && !slices.Contains(devin.PermissionModes, f.devinMode) {
+		return fmt.Errorf("--devin-permission-mode must be one of %s", strings.Join(devin.PermissionModes, ", "))
 	}
 
 	modes := 0
@@ -332,6 +346,7 @@ func newCleanSubcommand(deps Deps) *cobra.Command {
 // to --edit/--findings/--continue branches, then invokes the loop.
 func runInvestigate(ctx context.Context, cmd *cobra.Command, args []string, f runFlags, deps Deps) error {
 	silentErr := deps.NewSilentError
+	deps.SpawnerFor = withDevinPermissionMode(deps.SpawnerFor, f.devinMode)
 
 	if _, err := paths.WorktreeRoot(ctx); err != nil {
 		cmd.SilenceUsage = true
@@ -383,7 +398,7 @@ func runInvestigate(ctx context.Context, cmd *cobra.Command, args []string, f ru
 // sandboxBypassNotice is printed once per investigate run (fresh or
 // resumed) that reaches agent spawn without going through the stronger,
 // blocking confirmUntrustedIssueSeed gate. Every agent this package spawns
-// runs with sandbox and approval checks unconditionally disabled --
+// but Devin runs with sandbox and approval checks unconditionally disabled --
 // Claude Code's --permission-mode bypassPermissions and Codex's
 // --dangerously-bypass-approvals-and-sandbox are not conditioned on
 // --issue-link or any other flag. Only the launched agent's own prompt
@@ -400,6 +415,42 @@ const sandboxBypassNotice = "Note: entire investigate spawns AI agents with sand
 	"checks disabled (Claude Code: --permission-mode bypassPermissions; " +
 	"Codex: --dangerously-bypass-approvals-and-sandbox). Only the agent's " +
 	"own prompt restricts destructive actions."
+
+// devinDefaultModeNotice is printed when Devin takes part without
+// --devin-permission-mode. Skipping Devin's approvals is the operator's choice
+// to make, but its default mode denies the edits a turn has to make, and the
+// loop discards the agent's output, so the run would fail without saying why.
+const devinDefaultModeNotice = "Note: Devin runs with the permission mode set in its own config. Its default " +
+	"mode can't write findings or run commands; pass --devin-permission-mode dangerous to " +
+	"approve everything it does, as for Claude Code and Codex."
+
+// devinTrustNotice covers the other failure the loop cannot show.
+const devinTrustNotice = "Note: Devin only runs in a folder it trusts. If its turns fail, run `devin` here once and accept the prompt."
+
+// notifyDevin prints what the operator has to know when Devin takes part.
+func notifyDevin(w io.Writer, agents []string, permissionMode string) {
+	if !slices.Contains(agents, devin.AgentName) {
+		return
+	}
+	if permissionMode == "" {
+		fmt.Fprintln(w, devinDefaultModeNotice)
+	}
+	fmt.Fprintln(w, devinTrustNotice)
+}
+
+// withDevinPermissionMode makes spawnerFor start Devin in permissionMode. An
+// empty mode changes nothing.
+func withDevinPermissionMode(spawnerFor func(string) spawn.Spawner, permissionMode string) func(string) spawn.Spawner {
+	if permissionMode == "" || spawnerFor == nil {
+		return spawnerFor
+	}
+	return func(agentName string) spawn.Spawner {
+		if agentName == devin.AgentName {
+			return devin.NewSpawner(permissionMode)
+		}
+		return spawnerFor(agentName)
+	}
+}
 
 // errUntrustedSeedRefused is returned when a non-interactive --issue-link run
 // is blocked because --allow-untrusted-seed was not passed. Surfaced as a
@@ -588,6 +639,7 @@ func runContinue(ctx context.Context, cmd *cobra.Command, f runFlags, deps Deps)
 		fmt.Fprintf(cmd.OutOrStdout(), "Resuming investigation: %q (run %s)\n", state.Topic, state.RunID)
 	}
 
+	notifyDevin(cmd.ErrOrStderr(), agents, f.devinMode)
 	result, err := executeLoopAndCapture(ctx, cmd, in, deps)
 	if err != nil {
 		return err
@@ -779,6 +831,7 @@ func runFresh(ctx context.Context, cmd *cobra.Command, args []string, f runFlags
 		FindingsDoc:  findingsDoc,
 		StartingSHA:  headSHA,
 	}
+	notifyDevin(cmd.ErrOrStderr(), agents, f.devinMode)
 	result, err := executeLoopAndCapture(ctx, cmd, in, deps)
 	if err != nil {
 		return err

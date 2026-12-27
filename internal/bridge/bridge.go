@@ -13,6 +13,7 @@ import (
 	"github.com/entireio/cli/cmd/entire/cli/agent"
 	"github.com/entireio/cli/cmd/entire/cli/agent/claudecode"
 	"github.com/entireio/cli/cmd/entire/cli/agent/codex"
+	"github.com/entireio/cli/cmd/entire/cli/agent/external"
 	"github.com/entireio/cli/cmd/entire/cli/agent/geminicli"
 	"github.com/entireio/cli/cmd/entire/cli/agent/spawn"
 	agenttypes "github.com/entireio/cli/cmd/entire/cli/agent/types"
@@ -22,10 +23,15 @@ import (
 	"github.com/entireio/cli/cmd/entire/cli/paths"
 	"github.com/entireio/cli/cmd/entire/cli/strategy"
 	"github.com/entireio/cli/cmd/entire/cli/trailers"
+
+	"github.com/entireio/entire-investigate/internal/devin"
 )
 
-// AgentsWithHooksInstalled mirrors cli.GetAgentsWithHooksInstalled.
+// AgentsWithHooksInstalled mirrors cli.GetAgentsWithHooksInstalled. External
+// agents such as Devin are looked up first, which the CLI does before it calls
+// its own; it runs them only where external_agents is on.
 func AgentsWithHooksInstalled(ctx context.Context) []agenttypes.AgentName {
+	external.DiscoverAndRegister(ctx)
 	var installed []agenttypes.AgentName
 	for _, name := range agent.List() {
 		ag, err := agent.Get(name)
@@ -45,7 +51,7 @@ func AgentsWithHooksInstalled(ctx context.Context) []agenttypes.AgentName {
 	return installed
 }
 
-// SpawnerFor mirrors cli.launchableSpawnerFor.
+// SpawnerFor mirrors cli.launchableSpawnerFor, and adds Devin.
 func SpawnerFor(agentName string) spawn.Spawner {
 	switch agentName {
 	case string(agent.AgentNameClaudeCode):
@@ -54,6 +60,8 @@ func SpawnerFor(agentName string) spawn.Spawner {
 		return codex.NewSpawner()
 	case string(agent.AgentNameGemini):
 		return geminicli.NewSpawner()
+	case devin.AgentName:
+		return devin.NewSpawner("")
 	default:
 		return nil
 	}

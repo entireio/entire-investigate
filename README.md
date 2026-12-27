@@ -34,6 +34,27 @@ entire investigate --edit                # re-open the config picker
 
 Run `entire investigate --help` for the full flag list.
 
+### Devin
+
+Devin can take turns once Entire's Devin agent (`entire-agent-devin`, from [external-agents](https://github.com/entireio/external-agents)) is installed and enabled in the repository.
+
+Unlike Claude Code and Codex, it isn't started with its approvals off. It uses the permission mode in its own config, and its default mode can't write findings or run commands. To choose a mode for one run:
+
+```sh
+entire investigate --agents devin --devin-permission-mode dangerous notes.md
+```
+
+| Mode | What Devin does without asking |
+| --- | --- |
+| `normal` | Reads files |
+| `accept-edits` | Also edits files in the workspace |
+| `smart` | Also runs commands Devin judges safe |
+| `dangerous` | Everything, like Claude Code and Codex here |
+
+An investigation can't answer Devin's questions, so whatever the mode doesn't allow is denied. The findings live in the git directory; in a linked worktree that is outside the workspace, so only `dangerous` can write them.
+
+Devin also has to trust the folder. Without a terminal it can't ask, so it stops with an error: run `devin` there once and accept the prompt. For scripts and CI, Devin's own `skip_workspace_trust` config option turns the check off; the repository's Devin hooks and MCP servers can then run unasked.
+
 ## Configuration
 
 First run offers a picker and writes `.entire/investigate.local.json`:
