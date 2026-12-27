@@ -420,20 +420,26 @@ const sandboxBypassNotice = "Note: entire investigate spawns AI agents with sand
 // --devin-permission-mode. Skipping Devin's approvals is the operator's choice
 // to make, but its default mode denies the edits a turn has to make, and the
 // loop discards the agent's output, so the run would fail without saying why.
-const devinDefaultModeNotice = "Note: Devin runs with the permission mode set in its own config. Its default " +
-	"mode can't write findings or run commands; pass --devin-permission-mode dangerous to " +
-	"approve everything it does, as for Claude Code and Codex."
+//
+// %s is the folder of every run. Devin takes such a rule only from its config
+// files: --config would put another file in place of the operator's, whose deny
+// rules have to stay, so the rule is theirs to add.
+const devinDefaultModeNotice = "Note: Devin runs with the permissions in its own config. By default it can't write " +
+	"findings or run commands. To let it write findings and nothing else, add \"Write(%s/**)\" to " +
+	"permissions.allow in .devin/config.local.json. To approve everything it does, as for Claude Code " +
+	"and Codex, pass --devin-permission-mode dangerous.\n"
 
 // devinTrustNotice covers the other failure the loop cannot show.
 const devinTrustNotice = "Note: Devin only runs in a folder it trusts. If its turns fail, run `devin` here once and accept the prompt."
 
 // notifyDevin prints what the operator has to know when Devin takes part.
-func notifyDevin(w io.Writer, agents []string, permissionMode string) {
+func notifyDevin(w io.Writer, agents []string, permissionMode, findingsDoc string) {
 	if !slices.Contains(agents, devin.AgentName) {
 		return
 	}
 	if permissionMode == "" {
-		fmt.Fprintln(w, devinDefaultModeNotice)
+		runs := filepath.ToSlash(filepath.Dir(filepath.Dir(findingsDoc)))
+		fmt.Fprintf(w, devinDefaultModeNotice, runs)
 	}
 	fmt.Fprintln(w, devinTrustNotice)
 }
@@ -639,7 +645,7 @@ func runContinue(ctx context.Context, cmd *cobra.Command, f runFlags, deps Deps)
 		fmt.Fprintf(cmd.OutOrStdout(), "Resuming investigation: %q (run %s)\n", state.Topic, state.RunID)
 	}
 
-	notifyDevin(cmd.ErrOrStderr(), agents, f.devinMode)
+	notifyDevin(cmd.ErrOrStderr(), agents, f.devinMode, in.FindingsDoc)
 	result, err := executeLoopAndCapture(ctx, cmd, in, deps)
 	if err != nil {
 		return err
@@ -831,7 +837,7 @@ func runFresh(ctx context.Context, cmd *cobra.Command, args []string, f runFlags
 		FindingsDoc:  findingsDoc,
 		StartingSHA:  headSHA,
 	}
-	notifyDevin(cmd.ErrOrStderr(), agents, f.devinMode)
+	notifyDevin(cmd.ErrOrStderr(), agents, f.devinMode, in.FindingsDoc)
 	result, err := executeLoopAndCapture(ctx, cmd, in, deps)
 	if err != nil {
 		return err

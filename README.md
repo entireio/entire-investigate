@@ -38,7 +38,15 @@ Run `entire investigate --help` for the full flag list.
 
 Devin can take turns once Entire's Devin agent (`entire-agent-devin`, from [external-agents](https://github.com/entireio/external-agents)) is installed and enabled in the repository.
 
-Unlike Claude Code and Codex, it isn't started with its approvals off. It uses the permission mode in its own config, and its default mode can't write findings or run commands. To choose a mode for one run:
+Unlike Claude Code and Codex, it isn't started with its approvals off. It uses the permissions in its own config, and by default those don't let it write findings or run commands.
+
+To let it write findings and nothing else, allow that folder in `.devin/config.local.json`. The command prints the rule with your path:
+
+```json
+{ "permissions": { "allow": ["Write(/path/to/repo/.git/entire-investigations/**)"] } }
+```
+
+It can then read and search the code, but not run commands such as `git log` or tests; `Exec(...)` rules add those. A rule in your user config overrides this one. To choose a mode for one run instead:
 
 ```sh
 entire investigate --agents devin --devin-permission-mode dangerous notes.md

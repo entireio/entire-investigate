@@ -57,7 +57,7 @@ func runWithDevin(t *testing.T, args ...string) (stdout, stderr string, err erro
 }
 
 func TestDevin_TakesATurnWithoutSkippingApprovals(t *testing.T) {
-	setupInvestigateRepo(t)
+	repo := setupInvestigateRepo(t)
 	saveConfigForDevin(t)
 	record := standInDevin(t)
 
@@ -68,6 +68,9 @@ func TestDevin_TakesATurnWithoutSkippingApprovals(t *testing.T) {
 	require.Contains(t, readFile(t, record, "prompt"), "You are agent: devin")
 	require.Contains(t, stdout, "Stance: approve")
 	require.Contains(t, stderr, "--devin-permission-mode dangerous")
+	repo, err = filepath.EvalSymlinks(repo)
+	require.NoError(t, err)
+	require.Contains(t, stderr, `"Write(`+repo+`/.git/entire-investigations/**)"`, "the rule has to cover where the run writes")
 	require.Contains(t, stderr, "Devin only runs in a folder it trusts")
 }
 
