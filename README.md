@@ -59,9 +59,9 @@ entire investigate --agents devin --devin-permission-mode dangerous notes.md
 | `smart` | Also runs commands Devin judges safe |
 | `dangerous` | Everything, like Claude Code and Codex here |
 
-An investigation can't answer Devin's questions, so whatever the mode doesn't allow is denied. The findings live in the git directory; in a linked worktree that is outside the workspace, so only `dangerous` can write them.
+An investigation can't answer Devin's questions, so whatever neither the mode nor a permission rule allows is denied. The repository's own `.devin/config.json` can hold such rules, allowing commands too, so read it before you trust a repository you didn't write. The findings live in the git directory; in a linked worktree that is outside the workspace, so only `dangerous` can write them.
 
-Devin also has to trust the folder. Without a terminal it can't ask, so it stops with an error: run `devin` there once and accept the prompt. For scripts and CI, Devin's own `skip_workspace_trust` config option turns the check off; the repository's Devin hooks and MCP servers can then run unasked.
+Devin also has to trust the folder. Without a terminal it can't ask, so it stops with an error: run `devin` there once and accept the prompt. For scripts and CI, Devin's own `skip_workspace_trust` config option turns the check off; the repository's Devin hooks, MCP servers and permission rules then apply unasked.
 
 ## Configuration
 
