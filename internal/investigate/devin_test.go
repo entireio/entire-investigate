@@ -22,20 +22,31 @@ import (
 // It returns the folder with the recorded `args` and `prompt`.
 func standInDevin(t *testing.T) string {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in devin is a shell script")
-	}
-	bin, record := t.TempDir(), t.TempDir()
-	script := `#!/bin/sh
-for a in "$@"; do printf '[%s]' "$a"; done > "` + record + `/args"
-cat > "` + record + `/prompt"
-echo "devin was here" >> "$ENTIRE_INVESTIGATE_FINDINGS_DOC"
-state=$(sed '1s/{/{"pending_turn":{"stance":"approve"},/' "$ENTIRE_INVESTIGATE_STATE_DOC")
+	record := t.TempDir()
+	standIn(t, "devin", `
+for a in "$@"; do printf '[%s]' "$a"; done > "`+record+`/args"
+cat > "`+record+`/prompt"
+`+writesFindings+approves)
+	return record
+}
+
+const (
+	writesFindings = `echo "somebody was here" >> "$ENTIRE_INVESTIGATE_FINDINGS_DOC"
+`
+	approves = `state=$(sed '1s/{/{"pending_turn":{"stance":"approve"},/' "$ENTIRE_INVESTIGATE_STATE_DOC")
 printf '%s' "$state" > "$ENTIRE_INVESTIGATE_STATE_DOC"
 `
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "devin"), []byte(script), 0o755))
+)
+
+// standIn puts a shell script on PATH in place of an agent.
+func standIn(t *testing.T, name, script string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in agent is a shell script")
+	}
+	bin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return record
 }
 
 func runWithDevin(t *testing.T, args ...string) (stdout, stderr string, err error) {
@@ -72,6 +83,71 @@ func TestDevin_TakesATurnWithoutSkippingApprovals(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, stderr, `"Write(`+repo+`/.git/entire-investigations/**)"`, "the rule has to cover where the run writes")
 	require.Contains(t, stderr, "Devin only runs in a folder it trusts")
+	require.NotContains(t, stderr, "checks disabled", "that is about the other agents")
+	require.NotContains(t, stdout, "investigate fix", "it starts Claude Code")
+}
+
+func TestDevin_FailedRunsSayWhy(t *testing.T) {
+	const exits1 = "echo 'workspace not trusted' >&2; exit 1\n"
+	for name, tc := range map[string]struct {
+		devin, turns string
+		outcome, why string
+		reason       string
+	}{
+		"exits 1":                 {exits1, "1", "failed", "no agent finished a turn", "devin never finished a turn: exit error: status 1"},
+		"may not write":           {"echo done\n", "1", "failed", "no agent finished a turn", "devin never finished a turn: it ended without"},
+		"exits 1 twice":           {exits1, "2", "paused", "no agent finished a turn", "devin never finished a turn: exit error: status 1"},
+		"approves without a word": {approves, "1", "failed", "no agent wrote any findings", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setupInvestigateRepo(t)
+			saveConfigForDevin(t)
+			standIn(t, "devin", tc.devin)
+
+			stdout, stderr, err := runWithDevin(t, "--max-turns", tc.turns)
+
+			require.EqualError(t, err, tc.why)
+			require.Contains(t, stderr, "Investigation failed: "+tc.why)
+			require.Contains(t, stderr, tc.reason)
+			require.Contains(t, stderr, "Devin has to be allowed to write findings")
+			require.Contains(t, stdout, "Outcome: "+tc.outcome)
+			require.NotContains(t, stdout, "Investigation complete")
+			require.NotContains(t, stdout, "investigate fix")
+		})
+	}
+}
+
+func TestDevin_NamedWhenItHadNoPartInAQuorum(t *testing.T) {
+	setupInvestigateRepo(t)
+	saveConfigForDevin(t)
+	standIn(t, "devin", "exit 1\n")
+	standIn(t, "claude", writesFindings+approves)
+
+	stdout, stderr, err := runWithDevin(t, "--agents", "claude-code,devin", "--quorum", "1")
+
+	require.NoError(t, err, stderr)
+	require.Contains(t, stdout, "Outcome: quorum")
+	require.Contains(t, stdout, "investigate fix")
+	require.Contains(t, stderr, "devin never finished a turn: exit error: status 1")
+	require.NotContains(t, stderr, "Investigation failed")
+	require.NotContains(t, stderr, "claude-code never")
+}
+
+func TestFix_RefusesAFailedRun(t *testing.T) {
+	setupInvestigateRepo(t)
+	saveConfigForDevin(t)
+	standIn(t, "devin", "exit 1\n")
+	_, _, err := runWithDevin(t)
+	require.Error(t, err)
+	store, err := investigate.NewLocalManifestStore(context.Background())
+	require.NoError(t, err)
+
+	err = investigate.RunFix(context.Background(), investigate.FixInput{}, investigate.FixDeps{
+		ManifestStore: store,
+		Launch:        func(context.Context, string, string) error { t.Error("an agent was started"); return nil },
+	})
+
+	require.ErrorContains(t, err, "has no findings to apply")
 }
 
 func TestDevin_PermissionModeReachesDevin(t *testing.T) {

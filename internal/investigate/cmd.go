@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -416,21 +417,44 @@ const sandboxBypassNotice = "Note: entire investigate spawns AI agents with sand
 	"Codex: --dangerously-bypass-approvals-and-sandbox). Only the agent's " +
 	"own prompt restricts destructive actions."
 
+// notifySandboxBypass prints sandboxBypassNotice when it is true of an agent.
+func notifySandboxBypass(w io.Writer, agents []string) {
+	if !onlyDevin(agents) {
+		fmt.Fprintln(w, sandboxBypassNotice)
+	}
+}
+
 // devinDefaultModeNotice is printed when Devin takes part without
 // --devin-permission-mode. Skipping Devin's approvals is the operator's choice
 // to make, but its default mode denies the edits a turn has to make, and the
 // loop discards the agent's output, so the run would fail without saying why.
 //
-// %s is the folder of every run. Devin takes such a rule only from its config
+// The rule covers the folder of every run. Devin takes such a rule only from its config
 // files: --config would put another file in place of the operator's, whose deny
 // rules have to stay, so the rule is theirs to add.
 const devinDefaultModeNotice = "Note: Devin runs with the permissions in its own config. By default it can't write " +
-	"findings or run commands. To let it write findings and nothing else, add \"Write(%s/**)\" to " +
-	"permissions.allow in .devin/config.local.json. To approve everything it does, as for Claude Code " +
+	"findings or run commands. %s To approve everything it does, as for Claude Code " +
 	"and Codex, pass --devin-permission-mode dangerous.\n"
 
 // devinTrustNotice covers the other failure the loop cannot show.
 const devinTrustNotice = "Note: Devin only runs in a folder it trusts. If its turns fail, run `devin` here once and accept the prompt."
+
+// devinFailedHint ends a run in which Devin did not manage a turn.
+const devinFailedHint = "Devin has to be allowed to write findings: add a permission rule (see \"Devin\" in the README) " +
+	"or pass --devin-permission-mode dangerous. It also has to trust this folder: run `devin` here once and accept the prompt."
+
+// devinWriteRule says how to let Devin write below runs. A rule is a pattern in
+// a JSON string, so one is only spelled out for a path in which every character
+// stands for itself in both.
+func devinWriteRule(runs string) string {
+	plain := !strings.ContainsFunc(runs, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("/._-:@+, ", r)
+	})
+	if !plain {
+		return "This repository's path has characters that mean something else in a permission rule, so none is suggested here."
+	}
+	return "To let it write findings and nothing else, add \"Write(" + runs + "/**)\" to permissions.allow in .devin/config.local.json."
+}
 
 // notifyDevin prints what the operator has to know when Devin takes part.
 func notifyDevin(w io.Writer, agents []string, permissionMode, findingsDoc string) {
@@ -439,7 +463,7 @@ func notifyDevin(w io.Writer, agents []string, permissionMode, findingsDoc strin
 	}
 	if permissionMode == "" {
 		runs := filepath.ToSlash(filepath.Dir(filepath.Dir(findingsDoc)))
-		fmt.Fprintf(w, devinDefaultModeNotice, runs)
+		fmt.Fprintf(w, devinDefaultModeNotice, devinWriteRule(runs))
 	}
 	fmt.Fprintln(w, devinTrustNotice)
 }
@@ -582,7 +606,7 @@ func runContinue(ctx context.Context, cmd *cobra.Command, f runFlags, deps Deps)
 		fmt.Fprintln(cmd.ErrOrStderr(), err.Error())
 		return wrapSilent(silentErr, err)
 	}
-	fmt.Fprintln(cmd.ErrOrStderr(), sandboxBypassNotice)
+	notifySandboxBypass(cmd.ErrOrStderr(), agents)
 
 	// Resume reuses the originally selected agents — the multipicker does
 	// NOT reopen on --continue; persisted state already captures intent.
@@ -663,7 +687,7 @@ func runContinue(ctx context.Context, cmd *cobra.Command, f runFlags, deps Deps)
 	writeRunManifest(ctx, cmd.OutOrStdout(), state.RunID, state.Topic, agents,
 		state.StartingSHA, worktreeRoot, state.FindingsDoc,
 		state.StartedAt, time.Now().UTC(), result)
-	return nil
+	return reportTurnFailures(cmd, result, silentErr)
 }
 
 // runFresh handles the full first-run path: bootstrap docs, build initial
@@ -786,7 +810,7 @@ func runFresh(ctx context.Context, cmd *cobra.Command, args []string, f runFlags
 			return nil
 		}
 	} else {
-		fmt.Fprintln(cmd.ErrOrStderr(), sandboxBypassNotice)
+		notifySandboxBypass(cmd.ErrOrStderr(), agents)
 	}
 
 	commonDir, err := session.GetGitCommonDir(ctx)
@@ -846,7 +870,7 @@ func runFresh(ctx context.Context, cmd *cobra.Command, args []string, f runFlags
 	endedAt := time.Now().UTC()
 	writeRunManifest(ctx, cmd.OutOrStdout(), runID, topic, agents, headSHA, worktreeRoot,
 		findingsDoc, startedAt, endedAt, result)
-	return nil
+	return reportTurnFailures(cmd, result, silentErr)
 }
 
 // resolveRunConfig derives the effective agents / max-turns / quorum from
@@ -1017,7 +1041,7 @@ func executeLoopAndCapture(ctx context.Context, cmd *cobra.Command, in LoopInput
 	if runErr != nil {
 		return result, fmt.Errorf("investigate loop: %w", runErr)
 	}
-	return result, nil
+	return judgeResult(result), nil
 }
 
 // buildProgressSink chooses between the Bubble Tea TUI and the plain-text
@@ -1046,7 +1070,7 @@ func buildProgressSink(ctx context.Context, in LoopInput, out io.Writer) (Progre
 // persists it. Failures are logged but do not error — the docs themselves
 // are the deliverable.
 //
-// On terminal outcomes (Quorum/Stalled) the manifest captures the final
+// On terminal outcomes (Quorum/Stalled/Failed) the manifest captures the final
 // findings.md content into FindingsContent and the per-run directory is
 // removed — the manifest becomes the durable record of the run. On
 // Paused/Cancelled the per-run directory is left in place so `--continue`
@@ -1099,7 +1123,7 @@ func writeRunManifest(
 	// the run happened, just without the findings body. The per-run dir
 	// is NOT cleaned up if the read fails: leaving the file behind gives
 	// the user a chance to recover it manually.
-	terminal := result.Outcome == OutcomeQuorum || result.Outcome == OutcomeStalled
+	terminal := result.Outcome == OutcomeQuorum || result.Outcome == OutcomeStalled || result.Outcome == OutcomeFailed
 	findingsContent := ""
 	captured := false
 	if terminal && stateStore != nil {
@@ -1170,6 +1194,10 @@ func writeInvestigateFooter(store *StateStore, w io.Writer, m LocalManifest) {
 	switch m.Outcome {
 	case string(OutcomePaused), string(OutcomeCancelled):
 		fmt.Fprintln(w, "Investigation ended (resumable with `entire investigate --continue "+m.RunID+"`).")
+	case string(OutcomeFailed):
+		// reportTurnFailures says why. The document is still the seeded one.
+		fmt.Fprintf(w, "Nothing to apply. To see what was recorded: entire investigate show %s\n", m.RunID)
+		return
 	default:
 		fmt.Fprintln(w, "Investigation complete.")
 	}
@@ -1185,10 +1213,7 @@ func writeInvestigateFooter(store *StateStore, w io.Writer, m LocalManifest) {
 	// coding agent). For paused/cancelled, `fix` would launch off stale
 	// partial findings; the resume hint above is the right next step
 	// instead.
-	switch m.Outcome {
-	case string(OutcomePaused), string(OutcomeCancelled):
-		// Resume hint already emitted above.
-	default:
+	if fixSuggested(m) {
 		fmt.Fprintln(w, "To apply these findings:")
 		fmt.Fprintf(w, "  entire investigate fix %s\n", m.RunID)
 	}

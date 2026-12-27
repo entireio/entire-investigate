@@ -96,6 +96,9 @@ const (
 	// OutcomeCancelled means the context was cancelled (Ctrl+C, parent
 	// command shutdown). State is preserved for resume.
 	OutcomeCancelled LoopOutcome = "cancelled"
+	// OutcomeFailed means the turn budget was exhausted and no turn ended
+	// with a stance, or (judgeResult) that none left any findings.
+	OutcomeFailed LoopOutcome = "failed"
 )
 
 // LoopResult is the loop's final report.
@@ -126,6 +129,9 @@ const (
 	stanceReject         = "reject"
 	stanceUnknown        = "unknown"
 )
+
+// noteMissingPending is the note of a turn that recorded no stance.
+const noteMissingPending = "missing pending_turn"
 
 // RunInvestigateLoop runs the round-robin investigation loop until it
 // reaches quorum, stalls, gets paused, or the context is cancelled.
@@ -245,8 +251,12 @@ func RunInvestigateLoop(ctx context.Context, in LoopInput, deps LoopDeps) (LoopR
 		}
 	}
 
-	deps.Progress.RunFinished(OutcomeStalled)
-	return LoopResult{Outcome: OutcomeStalled, State: state, Err: lastErr}, nil
+	outcome := OutcomeStalled
+	if !anyTurnFinished(state) {
+		outcome = OutcomeFailed
+	}
+	deps.Progress.RunFinished(outcome)
+	return LoopResult{Outcome: outcome, State: state, Err: lastErr}, nil
 }
 
 // turnConfig packages the immutable knobs runOneTurn needs. Splitting these
@@ -338,6 +348,7 @@ func runOneTurn(ctx context.Context, cfg turnConfig, state *RunState) turnOutcom
 			Agent:       agentName,
 			Stance:      stanceUnknown,
 			PlanChanged: preFindings != postFindings,
+			Failed:      true,
 			Note:        classifyRunErr(runErr),
 		}
 		state.Stances = append(state.Stances, turn)
@@ -362,6 +373,7 @@ func runOneTurn(ctx context.Context, cfg turnConfig, state *RunState) turnOutcom
 		Agent:       agentName,
 		Stance:      stance,
 		PlanChanged: preFindings != postFindings,
+		Failed:      !hasPending,
 		Note:        note,
 	}
 	state.Stances = append(state.Stances, turn)
@@ -408,7 +420,7 @@ func readPendingTurn(ctx context.Context, store *StateStore, runID string, _ *Ru
 		return stanceUnknown, "state read error: " + err.Error(), false
 	}
 	if loaded == nil || loaded.PendingTurn == nil {
-		return stanceUnknown, "missing pending_turn", false
+		return stanceUnknown, noteMissingPending, false
 	}
 	raw := strings.ToLower(strings.TrimSpace(loaded.PendingTurn.Stance))
 	switch raw {
@@ -523,6 +535,7 @@ func recordFailureStance(state *RunState, round int, agent string, err error, no
 		Turn:   state.Turn,
 		Agent:  agent,
 		Stance: stanceUnknown,
+		Failed: true,
 		Note:   "spawn error: " + err.Error(),
 	})
 	state.PendingTurn = nil

@@ -61,10 +61,10 @@ func printInvestigateFindingsList(w io.Writer, manifests []LocalManifest) {
 		// `fix` only makes sense for terminal outcomes (Quorum/Stalled).
 		// Paused/Cancelled runs need to be resumed (or cleaned), not fed
 		// into a coding agent off of partial findings.
-		switch m.Outcome {
-		case string(OutcomePaused), string(OutcomeCancelled):
+		switch {
+		case m.Outcome == string(OutcomePaused), m.Outcome == string(OutcomeCancelled):
 			fmt.Fprintf(w, "  resume:  entire investigate --continue %s\n", m.RunID)
-		default:
+		case fixSuggested(m):
 			fmt.Fprintf(w, "  fix:     entire investigate fix %s\n", m.RunID)
 		}
 		// Add the on-disk path only when it points at a still-present

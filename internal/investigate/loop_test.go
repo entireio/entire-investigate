@@ -360,9 +360,9 @@ func TestRunInvestigateLoop_UnknownStanceWhenPendingTurnMissing(t *testing.T) {
 		t.Fatalf("RunInvestigateLoop: %v", err)
 	}
 	// With one agent, default Quorum=1, but the only stance is "unknown" so
-	// no quorum is reached → Stalled at end of turn budget.
-	if res.Outcome != OutcomeStalled {
-		t.Fatalf("Outcome = %s, want stalled", res.Outcome)
+	// no quorum is reached, and nobody finished a turn → Failed.
+	if res.Outcome != OutcomeFailed {
+		t.Fatalf("Outcome = %s, want failed", res.Outcome)
 	}
 	if len(res.State.Stances) != 1 {
 		t.Fatalf("Stances = %d, want 1", len(res.State.Stances))

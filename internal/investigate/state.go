@@ -89,6 +89,7 @@ type TurnStance struct {
 	Agent       string `json:"agent"`
 	Stance      string `json:"stance"` // "approve" | "request-changes" | "reject" | "unknown"
 	PlanChanged bool   `json:"plan_changed"`
+	Failed      bool   `json:"failed,omitempty"` // the agent failed, or recorded no stance
 	Note        string `json:"note,omitempty"`
 }
 

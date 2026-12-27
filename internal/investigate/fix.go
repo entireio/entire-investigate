@@ -69,6 +69,10 @@ func RunFix(ctx context.Context, in FixInput, deps FixDeps) error {
 		return err
 	}
 
+	if manifest.Outcome == string(OutcomeFailed) {
+		return fmt.Errorf("investigation %s failed, so it has no findings to apply; run it again, or name another run", manifest.RunID)
+	}
+
 	if deps.StateStore == nil {
 		// Best-effort: a repo-less invocation (or a store that fails to
 		// open) still launches the fix agent, just without a findings
