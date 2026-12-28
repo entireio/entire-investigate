@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"testing"
 
@@ -51,6 +52,11 @@ func standIn(t *testing.T, name, script string) {
 
 func runWithDevin(t *testing.T, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
+	return runInvestigate(t, append([]string{"--agents", "devin", "--max-turns", "1", seedArg(t, "why is it slow")}, args...)...)
+}
+
+func runInvestigate(t *testing.T, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
 	deps := investigate.Deps{
 		GetAgentsWithHooksInstalled: func(context.Context) []types.AgentName {
 			return []types.AgentName{"claude-code", "devin"}
@@ -60,7 +66,7 @@ func runWithDevin(t *testing.T, args ...string) (stdout, stderr string, err erro
 	}
 	var out, errOut bytes.Buffer
 	cmd := investigate.NewCommand(deps)
-	cmd.SetArgs(append([]string{"--agents", "devin", "--max-turns", "1", seedArg(t, "why is it slow")}, args...))
+	cmd.SetArgs(args)
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
 	err = cmd.ExecuteContext(context.Background())
@@ -115,6 +121,51 @@ func TestDevin_FailedRunsSayWhy(t *testing.T) {
 			require.NotContains(t, stdout, "investigate fix")
 		})
 	}
+}
+
+// The first run of someone who hasn't let Devin write yet: it pauses, they fix
+// it, and what the pause told them to run takes the failed turns again.
+func TestDevin_AFixedRunResumes(t *testing.T) {
+	repo := setupInvestigateRepo(t)
+	saveConfigForDevin(t)
+	standIn(t, "devin", "exit 1\n")
+	stdout, _, err := runWithDevin(t, "--max-turns", "2")
+	require.Error(t, err)
+	hint := regexp.MustCompile("entire investigate --continue ([0-9a-f]+)").FindStringSubmatch(stdout)
+	require.NotNil(t, hint, stdout)
+
+	stdout, stderr, err := runInvestigate(t, "--continue", hint[1])
+	require.Error(t, err, "nothing was fixed yet")
+	require.Contains(t, stdout, "Outcome: paused", "it can be resumed again")
+	require.Contains(t, stderr, "devin never finished a turn")
+
+	standInDevin(t)
+	stdout, stderr, err = runInvestigate(t, "--continue", hint[1])
+
+	require.NoError(t, err, stderr)
+	require.Contains(t, stdout, "Outcome: quorum")
+	require.Contains(t, stdout, "somebody was here")
+	require.NotContains(t, stderr, "never finished a turn", "it has now")
+	require.NoDirExists(t, filepath.Join(repo, ".git", "entire-investigations", hint[1]))
+}
+
+func TestDevin_AFailedRunIsKeptInItsManifestOnly(t *testing.T) {
+	repo := setupInvestigateRepo(t)
+	saveConfigForDevin(t)
+	standIn(t, "devin", "exit 1\n")
+
+	_, _, err := runWithDevin(t)
+
+	require.Error(t, err)
+	left, err := filepath.Glob(filepath.Join(repo, ".git", "entire-investigations", "*", "state.json"))
+	require.NoError(t, err)
+	require.Empty(t, left, "nothing resumes a failed run, so its folder goes")
+	store, err := investigate.NewLocalManifestStore(context.Background())
+	require.NoError(t, err)
+	manifests, err := store.List(context.Background())
+	require.NoError(t, err)
+	require.Len(t, manifests, 1)
+	require.Contains(t, manifests[0].FindingsContent, "why is it slow")
 }
 
 func TestDevin_NamedWhenItHadNoPartInAQuorum(t *testing.T) {

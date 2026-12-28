@@ -38,6 +38,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -472,6 +473,7 @@ func initLoopState(in LoopInput, now func() time.Time, maxTurns, quorum int) *Ru
 		// Discard any pending_turn carried over from the resumed snapshot;
 		// the next agent will write a fresh one.
 		st.PendingTurn = nil
+		retakeFailedTurns(&st)
 		if st.StartedAt.IsZero() {
 			st.StartedAt = now()
 		}
@@ -493,6 +495,26 @@ func initLoopState(in LoopInput, now func() time.Time, maxTurns, quorum int) *Ru
 		StartedAt:       t,
 		UpdatedAt:       t,
 	}
+}
+
+// retakeFailedTurns takes the failed turns a run stopped on (paused, or
+// cancelled during one) off its count, so that resuming it runs them again.
+// They may have used up the turn budget, and then nothing would run. Their
+// stances stay: a failed turn can have changed the findings.
+func retakeFailedTurns(state *RunState) {
+	turn := state.Turn
+	for _, s := range slices.Backward(state.Stances) {
+		if !s.Failed || s.Turn != turn {
+			break
+		}
+		turn--
+	}
+	if turn == state.Turn {
+		return
+	}
+	state.Turn = turn
+	state.NextAgentIdx = turn % len(state.Agents)
+	updateRoundCounter(state)
 }
 
 // advanceAgent rolls NextAgentIdx forward modulo the agent count.
