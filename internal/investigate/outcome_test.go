@@ -115,10 +115,12 @@ func TestRetakeFailedTurns(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			tc.state.Agents = []string{"codex", "devin"}
+			tc.state.CompletedRounds = tc.state.Turn / 2
 			stances := len(tc.state.Stances)
 			retakeFailedTurns(&tc.state)
 			require.Equal(t, tc.turn, tc.state.Turn)
 			require.Equal(t, tc.next, tc.state.NextAgentIdx)
+			require.Equal(t, tc.turn/2, tc.state.CompletedRounds)
 			require.Len(t, tc.state.Stances, stances)
 		})
 	}
