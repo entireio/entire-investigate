@@ -504,7 +504,8 @@ func initLoopState(in LoopInput, now func() time.Time, maxTurns, quorum int) *Ru
 func retakeFailedTurns(state *RunState) {
 	turn := state.Turn
 	for _, s := range slices.Backward(state.Stances) {
-		if !s.Failed || s.Turn != turn {
+		// Turns count from 1, but agents can write the state file.
+		if turn < 1 || !s.Failed || s.Turn != turn {
 			break
 		}
 		turn--

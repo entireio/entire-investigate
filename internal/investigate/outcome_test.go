@@ -109,6 +109,7 @@ func TestRetakeFailedTurns(t *testing.T) {
 		"finished turns count":     {RunState{Turn: 3, NextAgentIdx: 1, Stances: turns(false, true, false)}, 3, 1},
 		"the two it paused on":     {RunState{Turn: 3, NextAgentIdx: 0, Stances: turns(false, true, true)}, 1, 1},
 		"none finished":            {RunState{Turn: 2, NextAgentIdx: 1, Stances: turns(true, true)}, 0, 0},
+		"a state file with turn 0": {RunState{Stances: []TurnStance{{Failed: true}, {Failed: true}}}, 0, 0},
 		"retaken and failed again": {RunState{Turn: 2, NextAgentIdx: 1, Stances: append(turns(false, true), TurnStance{Turn: 2, Failed: true})}, 1, 1},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -65,7 +65,7 @@ A run in which no agent finished a turn, or none wrote findings, ends with an er
 
 Devin also has to trust the folder. Without a terminal it can't ask, so it stops with an error: run `devin` there once and accept the prompt. For scripts and CI, Devin's own `skip_workspace_trust` config option turns the check off; the repository's Devin hooks, MCP servers and permission rules then apply unasked.
 
-The Entire CLI passes a plugin, and so the agents it starts, no `DEVIN_*` variable. If you set one, such as `DEVIN_SESSIONS_DIR`, add `ENTIRE_PLUGIN_ENV='DEVIN_*'`.
+The Entire CLI passes a plugin, and so the agents it starts, no `DEVIN_*` variable. If Devin needs one you set, name exactly that one, for example `ENTIRE_PLUGIN_ENV='DEVIN_SESSIONS_DIR'`. A pattern such as `DEVIN_*` would also pass on any token you keep in such a variable.
 
 This follows Devin's documentation for CLI 3000.18.13 and was tested with a stand-in `devin`. It hasn't been run with Devin itself yet.
 
