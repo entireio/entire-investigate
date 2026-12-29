@@ -46,7 +46,7 @@ To let it write findings and nothing else, allow that folder in `.devin/config.l
 { "permissions": { "allow": ["Write(/path/to/repo/.git/entire-investigations/**)"] } }
 ```
 
-It can then read and search the code, but not run commands such as `git log` or tests; `Exec(...)` rules add those. A rule in your user config overrides this one. To choose a mode for one run instead:
+It can then read and search the code, but not run commands such as `git log` or tests; `Exec(...)` rules add those. A rule in your user config overrides this one. The file is for your machine only: Git shows it as untracked unless you ignore it, for example in `.git/info/exclude`. To choose a mode for one run instead:
 
 ```sh
 entire investigate --agents devin --devin-permission-mode dangerous notes.md
@@ -67,7 +67,7 @@ Devin also has to trust the folder. Without a terminal it can't ask, so it stops
 
 The Entire CLI passes a plugin, and so the agents it starts, no `DEVIN_*` variable. If Devin needs one you set, name exactly that one, for example `ENTIRE_PLUGIN_ENV='DEVIN_SESSIONS_DIR'`. A pattern such as `DEVIN_*` would also pass on any token you keep in such a variable.
 
-This follows Devin's documentation for CLI 3000.18.13 and was tested with a stand-in `devin`. It hasn't been run with Devin itself yet.
+This was tried with the real Devin CLI 3000.18.13 on Linux, once with the rule above and once without it, which ended with an error as it should. The modes in the table follow Devin's documentation and were tested with a stand-in.
 
 ## Configuration
 
