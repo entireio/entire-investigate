@@ -27,6 +27,7 @@ func standInDevin(t *testing.T) string {
 	standIn(t, "devin", `
 for a in "$@"; do printf '[%s]' "$a"; done > "`+record+`/args"
 cat > "`+record+`/prompt"
+printf '%s' "$ENTIRE_INVESTIGATE_FINDINGS_DOC" > "`+record+`/findings"
 `+writesFindings+approves)
 	return record
 }
@@ -85,9 +86,16 @@ func TestDevin_TakesATurnWithoutSkippingApprovals(t *testing.T) {
 	require.Contains(t, readFile(t, record, "prompt"), "You are agent: devin")
 	require.Contains(t, stdout, "Stance: approve")
 	require.Contains(t, stderr, "--devin-permission-mode dangerous")
+	findings := readFile(t, record, "findings")
+	require.Contains(t, readFile(t, record, "prompt"), findings)
+	runs := filepath.Dir(filepath.Dir(findings))
+	require.Contains(t, stderr, `"Write(`+runs+`/**)"`, "the rule has to name the path that Devin is told to write to")
+	// The temporary folder can be a symlink, as on macOS.
+	runs, err = filepath.EvalSymlinks(runs)
+	require.NoError(t, err)
 	repo, err = filepath.EvalSymlinks(repo)
 	require.NoError(t, err)
-	require.Contains(t, stderr, `"Write(`+repo+`/.git/entire-investigations/**)"`, "the rule has to cover where the run writes")
+	require.Equal(t, filepath.Join(repo, ".git", "entire-investigations"), runs)
 	require.Contains(t, stderr, "Devin only runs in a folder it trusts")
 	require.NotContains(t, stderr, "checks disabled", "that is about the other agents")
 	require.NotContains(t, stdout, "investigate fix", "it starts Claude Code")
