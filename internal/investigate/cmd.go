@@ -686,7 +686,7 @@ func runContinue(ctx context.Context, cmd *cobra.Command, f runFlags, deps Deps)
 	}
 	writeRunManifest(ctx, cmd.OutOrStdout(), state.RunID, state.Topic, agents,
 		state.StartingSHA, worktreeRoot, state.FindingsDoc,
-		state.StartedAt, time.Now().UTC(), result)
+		state.StartedAt, time.Now().UTC(), result, f.devinMode)
 	return reportTurnFailures(cmd, result, silentErr)
 }
 
@@ -869,7 +869,7 @@ func runFresh(ctx context.Context, cmd *cobra.Command, args []string, f runFlags
 
 	endedAt := time.Now().UTC()
 	writeRunManifest(ctx, cmd.OutOrStdout(), runID, topic, agents, headSHA, worktreeRoot,
-		findingsDoc, startedAt, endedAt, result)
+		findingsDoc, startedAt, endedAt, result, f.devinMode)
 	return reportTurnFailures(cmd, result, silentErr)
 }
 
@@ -1083,6 +1083,7 @@ func writeRunManifest(
 	startingSHA, worktreePath, findingsDoc string,
 	startedAt, endedAt time.Time,
 	result LoopResult,
+	devinMode string,
 ) {
 	manifestStore, err := NewLocalManifestStore(ctx)
 	if err != nil {
@@ -1175,7 +1176,7 @@ func writeRunManifest(
 		}
 	}
 
-	writeInvestigateFooter(stateStore, out, m)
+	writeInvestigateFooter(stateStore, out, m, devinMode)
 }
 
 // writeInvestigateFooter prints the post-run summary, the findings
@@ -1183,7 +1184,12 @@ func writeRunManifest(
 // content comes from the manifest's embedded FindingsContent on
 // terminal outcomes (Quorum/Stalled — the per-run dir is gone); on
 // paused/cancelled outcomes findings.md is read from the per-run dir.
-func writeInvestigateFooter(store *StateStore, w io.Writer, m LocalManifest) {
+//
+// devinMode is this run's --devin-permission-mode. The resume command repeats
+// it, because without it Devin may not be able to write findings. It isn't
+// saved with the run: Devin can be allowed to write there, and so could raise
+// its own permissions.
+func writeInvestigateFooter(store *StateStore, w io.Writer, m LocalManifest, devinMode string) {
 	fmt.Fprintln(w)
 	if m.Outcome != "" {
 		fmt.Fprintf(w, "Outcome: %s\n", m.Outcome)
@@ -1193,7 +1199,11 @@ func writeInvestigateFooter(store *StateStore, w io.Writer, m LocalManifest) {
 	// thinking a paused run can't be picked up.
 	switch m.Outcome {
 	case string(OutcomePaused), string(OutcomeCancelled):
-		fmt.Fprintln(w, "Investigation ended (resumable with `entire investigate --continue "+m.RunID+"`).")
+		resume := "entire investigate --continue " + m.RunID
+		if devinMode != "" && slices.Contains(m.Agents, devin.AgentName) {
+			resume += " --devin-permission-mode " + devinMode
+		}
+		fmt.Fprintf(w, "Investigation ended (resumable with `%s`).\n", resume)
 	case string(OutcomeFailed):
 		// reportTurnFailures says why. The document is still the seeded one.
 		fmt.Fprintf(w, "Nothing to apply. To see what was recorded: entire investigate show %s\n", m.RunID)

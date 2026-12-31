@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/entireio/cli/cmd/entire/cli/paths"
+
+	"github.com/entireio/entire-investigate/internal/devin"
 )
 
 // runInvestigateFindings handles `entire investigate --findings`: prints
@@ -64,6 +67,9 @@ func printInvestigateFindingsList(w io.Writer, manifests []LocalManifest) {
 		switch {
 		case m.Outcome == string(OutcomePaused), m.Outcome == string(OutcomeCancelled):
 			fmt.Fprintf(w, "  resume:  entire investigate --continue %s\n", m.RunID)
+			if slices.Contains(m.Agents, devin.AgentName) {
+				fmt.Fprintln(w, "           (if it was started with --devin-permission-mode, add that again)")
+			}
 		case fixSuggested(m):
 			fmt.Fprintf(w, "  fix:     entire investigate fix %s\n", m.RunID)
 		}

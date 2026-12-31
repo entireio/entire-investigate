@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -219,6 +220,28 @@ func TestDevin_PermissionModeReachesDevin(t *testing.T) {
 	require.NoError(t, err, stderr)
 	require.Equal(t, "[--permission-mode][dangerous][-p]", readFile(t, record, "args"))
 	require.NotContains(t, stderr, "can't write findings")
+}
+
+// Devin fails twice, which pauses the run. The command that the run prints has
+// to resume it with the permissions it had.
+func TestDevin_PrintedResumeCommandKeepsThePermissionMode(t *testing.T) {
+	setupInvestigateRepo(t)
+	saveConfigForDevin(t)
+	standIn(t, "devin", "exit 1\n")
+	stdout, _, err := runWithDevin(t, "--max-turns", "2", "--devin-permission-mode", "accept-edits")
+	require.Error(t, err)
+	printed := regexp.MustCompile("`entire investigate (--continue [^`]+)`").FindStringSubmatch(stdout)
+	require.NotNil(t, printed, stdout)
+
+	list, _, err := runInvestigate(t, "--findings")
+	require.NoError(t, err)
+	require.Contains(t, list, "if it was started with --devin-permission-mode, add that again")
+
+	record := standInDevin(t)
+	_, stderr, err := runInvestigate(t, strings.Fields(printed[1])...)
+
+	require.NoError(t, err, stderr)
+	require.Equal(t, "[--permission-mode][accept-edits][-p]", readFile(t, record, "args"))
 }
 
 func TestDevin_RejectsUnknownPermissionMode(t *testing.T) {
